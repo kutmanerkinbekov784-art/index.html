@@ -189,13 +189,16 @@
     .account-drawer-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e0e8f4; }
     .account-drawer-footer button { width: 100%; margin: 0; }
     .account-details[hidden], .drawer-history[hidden], .grade-history-panel[hidden] { display: none; }
-    .open-grade-history { width: 100%; margin: 14px 0 0; padding: 10px; }
     .grade-history-panel { display: flex; min-height: 0; flex: 1; flex-direction: column; margin-top: 18px; }
     .grade-history-back { width: auto; margin: 0 0 12px; padding: 8px 12px; }
     .grade-history-list { display: grid; gap: 12px; overflow-y: auto; }
     .grade-history-card { padding: 14px; border: 1px solid #d5e0f2; border-radius: 12px; background: #f7f9fd; }
     .grade-history-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
     .grade-history-card h3 { margin: 0; overflow-wrap: anywhere; }
+    .grade-history-entry { display: flex; align-items: end; gap: 8px; margin-top: 12px; }
+    .grade-history-entry label { flex: 1; margin: 0; font-size: 13px; }
+    .grade-history-entry select { width: 100%; margin-top: 4px; }
+    .grade-history-entry button { width: auto; margin: 0; padding: 9px 12px; }
     .grade-history-result { flex: 0 0 auto; padding: 5px 9px; border-radius: 8px; background: #42a65a; color: white; font-weight: bold; }
     .grade-history-meta { margin: 8px 0; color: #53627a; font-size: 13px; }
     .grade-history-marks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -303,6 +306,14 @@
     .college-result { margin-top: 22px; line-height: 1.6; }
     .college-result h2 { margin-bottom: 8px; }
     .college-result p { margin: 6px 0; }
+    .school-subject-selection { margin: 12px 0; padding: 12px; border: 1px solid #d5e0f2; border-radius: 10px; }
+    .school-subject-selection legend { padding: 0 5px; font-weight: bold; }
+    .school-subject-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 12px; }
+    .school-subject-choice { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; font-weight: normal; }
+    .school-subject-choice input { width: auto; flex: 0 0 auto; margin: 0; padding: 0; border-radius: 4px; }
+    .custom-subject-row { display: flex; gap: 8px; margin-top: 10px; }
+    .custom-subject-row input { min-width: 0; flex: 1; }
+    .custom-subject-row button { width: auto; margin: 0; }
 
     @media (max-width: 480px) {
       .grade-chat-log { min-height: 200px; max-height: 52vh; padding: 10px; }
@@ -334,6 +345,7 @@
     <nav id="siteNav" class="site-nav" aria-label="Разделы сайта">
       <button class="nav-button" type="button" data-page="gradesPage" aria-current="false">Четвертные оценки</button>
       <button class="nav-button" type="button" data-page="collegePage" aria-current="false">Оценки в колледже</button>
+      <button id="openGradeHistory" class="nav-button" type="button" aria-current="false" hidden>Мои оценки</button>
       <button class="nav-button" type="button" data-page="studyPage" aria-current="page">Помощник по учёбе</button>
     </nav>
     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Аккаунт и история чатов" aria-expanded="false" aria-controls="accountDrawer" hidden>⋮</button>
@@ -358,7 +370,6 @@
         <button id="changePasswordButton" class="secondary-button" type="submit">Сменить пароль</button>
       </form>
       <p id="accountStatus" class="hint drawer-status" role="status" aria-live="polite"></p>
-      <button id="openGradeHistory" class="secondary-button open-grade-history" type="button">Мои оценки</button>
     </section>
     <section id="providerSettings" class="provider-settings" aria-labelledby="providerSettingsTitle" hidden>
       <h3 id="providerSettingsTitle">Основной ИИ для всех аккаунтов</h3>
@@ -482,6 +493,17 @@
           <input id="email" type="email" autocomplete="email" required>
           <label for="password">Пароль</label>
           <input id="password" type="password" autocomplete="current-password" minlength="6" required>
+          <fieldset id="schoolSubjectSelection" class="school-subject-selection" hidden>
+            <legend>Школьные предметы</legend>
+            <p class="hint">Выбери предметы, по которым хочешь вести оценки. Добавить отметку можно будет в «Мои оценки».</p>
+            <div id="schoolSubjectChoices" class="school-subject-choices"></div>
+            <label for="customSchoolSubject">Другой предмет</label>
+            <div class="custom-subject-row">
+              <input id="customSchoolSubject" type="text" maxlength="80" placeholder="Например, робототехника">
+              <button id="addCustomSchoolSubject" class="secondary-button" type="button">Добавить</button>
+            </div>
+            <p id="schoolSubjectStatus" class="hint" role="status" aria-live="polite"></p>
+          </fieldset>
           <button id="authSubmit" type="submit" disabled>Войти</button>
         </form>
         <div class="auth-actions">
@@ -537,7 +559,7 @@
   <script>
     const menuToggle = document.querySelector("#menuToggle");
     const siteNav = document.querySelector("#siteNav");
-    const navButtons = [...document.querySelectorAll(".nav-button")];
+    const navButtons = [...document.querySelectorAll(".nav-button[data-page]")];
     const pages = [...document.querySelectorAll("main > .page")];
 
     function showPage(pageId) {
@@ -933,24 +955,13 @@
           return;
         }
 
-        const sum = row.grades.reduce((total, grade) => total + grade, 0);
-        const average = sum / row.grades.length;
-        const currentGrade = Math.round(average);
-        const targetGrade = Math.min(5, currentGrade + 1);
-        let needed = 0;
-        if (targetGrade > currentGrade) {
-          const threshold = targetGrade - 0.5;
-          needed = Math.max(0, Math.ceil(
-            (threshold * row.grades.length - sum) / (targetGrade - threshold) - 1e-10
-          ));
-        }
-
+        const result = window.gradeHistory.calculateQuarterlyResult(row.grades);
         results.push({
           subject: row.subject,
-          average,
-          currentGrade,
-          targetGrade,
-          needed
+          average: result.average,
+          currentGrade: result.grade,
+          targetGrade: result.target_grade,
+          needed: result.needed
         });
       }
 
@@ -1269,6 +1280,11 @@
     const newAccountPassword = document.querySelector("#newAccountPassword");
     const togglePasswordVisibility = document.querySelector("#togglePasswordVisibility");
     const changePasswordButton = document.querySelector("#changePasswordButton");
+    const schoolSubjectSelection = document.querySelector("#schoolSubjectSelection");
+    const schoolSubjectChoices = document.querySelector("#schoolSubjectChoices");
+    const customSchoolSubjectInput = document.querySelector("#customSchoolSubject");
+    const addCustomSchoolSubjectButton = document.querySelector("#addCustomSchoolSubject");
+    const schoolSubjectStatus = document.querySelector("#schoolSubjectStatus");
     const logoutButton = document.querySelector("#logoutButton");
     const studyForm = document.querySelector("#studyForm");
     const problemInput = document.querySelector("#problem");
@@ -1311,6 +1327,8 @@
     let conversationRenameGeneration = 0;
     let conversations = [];
     let gradeHistoryRecords = [];
+    let schoolSubjects = [];
+    let customSchoolSubjects = [];
     let currentConversationId = null;
     let currentConversationTitle = "";
     let currentConversationTitleIsCustom = false;
@@ -1522,6 +1540,58 @@
       gradeHistoryStatus.classList.toggle("error", isError);
     }
 
+    function normalizeSchoolSubjects(subjects) {
+      const unique = new Map();
+      (Array.isArray(subjects) ? subjects : []).filter((subject) => typeof subject === "string")
+        .map((subject) => subject.trim().replace(/\s+/g, " ").slice(0, 80))
+        .filter(Boolean)
+        .forEach((subject) => {
+          const key = subject.toLocaleLowerCase("ru");
+          if (!unique.has(key)) unique.set(key, subject);
+        });
+      return [...unique.values()];
+    }
+
+    async function saveQuarterlyHistoryRecord(record, duplicateIds, userId) {
+      const values = {
+        calculator_type: "quarterly",
+        subject: record.subject,
+        marks: record.marks,
+        result: record.result,
+        ...(record.created_at ? { created_at: record.created_at } : {})
+      };
+      let savedRecord;
+      if (record.id) {
+        const { data, error } = await supabaseClient
+          .from("grade_history")
+          .update(values)
+          .eq("id", record.id)
+          .eq("user_id", userId)
+          .select("id, calculator_type, subject, marks, result, created_at")
+          .single();
+        if (error) throw error;
+        savedRecord = data;
+      } else {
+        const { data, error } = await supabaseClient
+          .from("grade_history")
+          .insert({ ...values, user_id: userId })
+          .select("id, calculator_type, subject, marks, result, created_at")
+          .single();
+        if (error) throw error;
+        savedRecord = data;
+      }
+
+      if (duplicateIds.length) {
+        const { error } = await supabaseClient
+          .from("grade_history")
+          .delete()
+          .eq("user_id", userId)
+          .in("id", duplicateIds);
+        if (error) throw error;
+      }
+      return savedRecord;
+    }
+
     async function persistGradeHistory(records, statusElement) {
       if (!currentUserId) {
         statusElement.textContent = "Расчёт доступен без аккаунта. Войди, чтобы сохранить его в «Мои оценки».";
@@ -1544,7 +1614,7 @@
       } catch (error) {
         if (currentUserId !== userId || authGeneration !== requestGeneration) return;
         statusElement.textContent =
-          `Расчёт показан, но не сохранён: ${error.message}. Проверь, что миграция grade_history выполнена в Supabase.`;
+          `Расчёт показан, но не сохранён: ${error.message}. Проверь, что миграции grade_history выполнены в Supabase.`;
         statusElement.classList.add("error");
       }
     }
@@ -1580,6 +1650,8 @@
 
     function openAccountGradeHistory() {
       if (!currentUserId) return;
+      siteNav.classList.remove("open");
+      menuToggle.setAttribute("aria-expanded", "false");
       setAccountDrawerView("grades");
       setAccountDrawerOpen(true);
       void loadGradeHistory();
@@ -1672,13 +1744,142 @@
 
     function renderGradeHistory() {
       gradeHistoryList.replaceChildren();
-      if (!gradeHistoryRecords.length) {
+      const quarterlyRecords = gradeHistoryRecords.filter((record) => record.calculator_type === "quarterly");
+      const collegeRecords = gradeHistoryRecords.filter((record) => record.calculator_type === "college");
+      const subjects = [...new Map(
+        [...schoolSubjects, ...quarterlyRecords.map((record) => record.subject)]
+          .map((subject) => [subject.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru"), subject.trim()])
+      ).values()];
+      if (!subjects.length && !collegeRecords.length) {
         setGradeHistoryStatus("Сохранённых оценок пока нет.");
         return;
       }
 
       setGradeHistoryStatus("");
-      gradeHistoryRecords.forEach((record) => {
+      subjects.forEach((subjectName) => {
+        const key = subjectName.replace(/\s+/g, " ").toLocaleLowerCase("ru");
+        const record = quarterlyRecords.find((item) =>
+          item.subject.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru") === key
+        );
+        const card = document.createElement("article");
+        card.className = "grade-history-card";
+        const heading = document.createElement("div");
+        heading.className = "grade-history-card-heading";
+        const subject = document.createElement("h3");
+        subject.textContent = subjectName;
+        heading.append(subject);
+        if (record) {
+          const result = document.createElement("span");
+          result.className = "grade-history-result";
+          result.textContent = `Оценка ${record.result.grade}`;
+          heading.append(result);
+          const average = document.createElement("p");
+          average.className = "grade-history-meta";
+          average.textContent = `Средний балл: ${formatGradeAverage(record.result.average)}.`;
+          const createdAt = new Date(record.created_at);
+          const date = Number.isNaN(createdAt.getTime()) ? "Дата неизвестна" : createdAt.toLocaleString("ru-RU");
+          const dateLine = document.createElement("p");
+          dateLine.className = "grade-history-meta";
+          dateLine.textContent = `Четверть · ${date}`;
+          card.append(heading, average, dateLine);
+          appendGradeHistoryMarks(card, "Оценки", record.marks, true);
+        } else {
+          const empty = document.createElement("p");
+          empty.className = "grade-history-meta";
+          empty.textContent = "Пока нет оценок.";
+          card.append(heading, empty);
+        }
+
+        const target = document.createElement("p");
+        target.className = "grade-history-meta";
+        if (record && record.result.target_grade === record.result.grade) {
+          target.textContent = "Выше 5 получить нельзя — это максимальная оценка.";
+        } else if (record) {
+          target.textContent =
+            `До оценки ${record.result.target_grade} нужно получить ещё ${record.result.needed} ` +
+            `${gradeWord(record.result.needed)} ${record.result.target_grade}.`;
+        } else {
+          target.textContent = "Добавь первую оценку, чтобы увидеть расчёт.";
+        }
+        card.append(target);
+
+        const form = document.createElement("form");
+        form.className = "grade-history-entry";
+        const label = document.createElement("label");
+        label.textContent = "Добавить оценку";
+        const select = document.createElement("select");
+        select.required = true;
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Выбери";
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        select.append(placeholder);
+        for (const mark of [2, 3, 4, 5]) {
+          const option = document.createElement("option");
+          option.value = String(mark);
+          option.textContent = String(mark);
+          select.append(option);
+        }
+        label.append(select);
+        const submit = document.createElement("button");
+        submit.className = "secondary-button";
+        submit.type = "submit";
+        submit.textContent = "Сохранить";
+        form.append(label, submit);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (!currentUserId) return;
+          submit.disabled = true;
+          const userId = currentUserId;
+          const generation = authGeneration;
+          try {
+            const matchingRecords = gradeHistoryRecords.filter((item) =>
+              item.calculator_type === "quarterly" &&
+              item.subject.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru") === key
+            );
+            const [group] = window.gradeHistory.mergeQuarterlyRecords(matchingRecords);
+            const marks = window.gradeHistory.appendQuarterlyMark(group?.record.marks || [], Number(select.value));
+            const result = window.gradeHistory.calculateQuarterlyResult(marks);
+            const nextRecord = {
+              ...(group?.record || {}),
+              calculator_type: "quarterly",
+              subject: group?.record.subject || subjectName,
+              marks,
+              result,
+              created_at: new Date().toISOString()
+            };
+            const savedRecord = await saveQuarterlyHistoryRecord(
+              nextRecord,
+              group?.duplicateIds || [],
+              userId
+            );
+            if (currentUserId !== userId || authGeneration !== generation) return;
+            gradeHistoryRecords = [
+              ...gradeHistoryRecords.filter((item) =>
+                item.calculator_type !== "quarterly" ||
+                item.subject.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru") !== key
+              ),
+              savedRecord
+            ];
+            renderGradeHistory();
+            setGradeHistoryStatus("Оценка сохранена, результат пересчитан.");
+          } catch (error) {
+            if (currentUserId === userId && authGeneration === generation) {
+              setGradeHistoryStatus(
+                `Не удалось сохранить оценку: ${error.message}. Выполни миграции из supabase/migrations.`,
+                true
+              );
+            }
+          } finally {
+            submit.disabled = false;
+          }
+        });
+        card.append(form);
+        gradeHistoryList.append(card);
+      });
+
+      collegeRecords.forEach((record) => {
         const card = document.createElement("article");
         card.className = "grade-history-card";
         const heading = document.createElement("div");
@@ -1687,36 +1888,22 @@
         subject.textContent = record.subject;
         const result = document.createElement("span");
         result.className = "grade-history-result";
-        const details = record.result;
-        const isCollege = record.calculator_type === "college";
-        result.textContent = isCollege
-          ? details.grade === null
-            ? `${formatCollegePoints(details.score)} / 100`
-            : `Оценка ${details.grade}`
-          : `Оценка ${details.grade}`;
+        result.textContent = record.result.grade === null
+          ? `${formatCollegePoints(record.result.score)} / 100`
+          : `Оценка ${record.result.grade}`;
         heading.append(subject, result);
-
-        const meta = document.createElement("p");
-        meta.className = "grade-history-meta";
         const createdAt = new Date(record.created_at);
         const date = Number.isNaN(createdAt.getTime()) ? "Дата неизвестна" : createdAt.toLocaleString("ru-RU");
-        meta.textContent = `${isCollege ? "Колледж" : "Четверть"} · ${date}`;
-        card.append(heading, meta);
-
-        if (isCollege) {
-          const score = document.createElement("p");
-          score.textContent =
-            `Итог: ${formatCollegePoints(details.score)} из 100 баллов` +
-            (details.grade === null ? "" : ` · оценка ${details.grade}`);
-          card.append(score);
-          appendGradeHistoryMarks(card, "Баллы за семестр", record.marks.semester || []);
-          appendGradeHistoryMarks(card, "Баллы за экзамен", record.marks.exam || []);
-        } else {
-          const average = document.createElement("p");
-          average.textContent = `Средний балл: ${formatGradeAverage(details.average)}.`;
-          card.append(average);
-          appendGradeHistoryMarks(card, "Оценки", record.marks, true);
-        }
+        const meta = document.createElement("p");
+        meta.className = "grade-history-meta";
+        meta.textContent = `Колледж · ${date}`;
+        const score = document.createElement("p");
+        score.textContent =
+          `Итог: ${formatCollegePoints(record.result.score)} из 100 баллов` +
+          (record.result.grade === null ? "" : ` · оценка ${record.result.grade}`);
+        card.append(heading, meta, score);
+        appendGradeHistoryMarks(card, "Баллы за семестр", record.marks.semester || []);
+        appendGradeHistoryMarks(card, "Баллы за экзамен", record.marks.exam || []);
         gradeHistoryList.append(card);
       });
     }
@@ -1737,7 +1924,46 @@
         if (error) throw error;
         if (requestGeneration !== gradeHistoryLoadGeneration || authRequestGeneration !== authGeneration ||
           currentUserId !== userId) return;
-        gradeHistoryRecords = data || [];
+        const mergedGroups = window.gradeHistory.mergeQuarterlyRecords(data || []);
+        const collegeRecords = (data || []).filter((record) => record.calculator_type === "college");
+        gradeHistoryRecords = [
+          ...mergedGroups.map(({ record }) => record),
+          ...collegeRecords
+        ];
+        schoolSubjects = normalizeSchoolSubjects([
+          ...schoolSubjects,
+          ...mergedGroups.map(({ record }) => record.subject)
+        ]);
+        if (mergedGroups.some(({ duplicateIds }) => duplicateIds.length)) {
+          setGradeHistoryStatus("Обновляю старые расчёты…");
+        }
+        for (const { record, duplicateIds } of mergedGroups) {
+          const oldRecord = (data || []).find((item) => item.id === record.id);
+          const previousResult = oldRecord?.result || {};
+          const resultChanged = previousResult.average !== record.result.average ||
+            previousResult.grade !== record.result.grade ||
+            previousResult.target_grade !== record.result.target_grade ||
+            previousResult.needed !== record.result.needed;
+          if (!duplicateIds.length && !resultChanged) continue;
+          try {
+            const savedRecord = await saveQuarterlyHistoryRecord(record, duplicateIds, userId);
+            if (requestGeneration !== gradeHistoryLoadGeneration || authRequestGeneration !== authGeneration ||
+              currentUserId !== userId) return;
+            gradeHistoryRecords = gradeHistoryRecords.map((item) =>
+              item.id === record.id ? savedRecord : item
+            );
+          } catch (error) {
+            if (requestGeneration === gradeHistoryLoadGeneration && authRequestGeneration === authGeneration &&
+              currentUserId === userId) {
+              renderGradeHistory();
+              setGradeHistoryStatus(
+                `Оценки показаны, но не удалось обновить старые записи: ${error.message}. Выполни миграции из supabase/migrations.`,
+                true
+              );
+            }
+            return;
+          }
+        }
         renderGradeHistory();
       } catch (error) {
         if (requestGeneration === gradeHistoryLoadGeneration && authRequestGeneration === authGeneration &&
@@ -1845,9 +2071,11 @@
       historyLoadGeneration++;
       gradeHistoryLoadGeneration++;
       const signedIn = Boolean(userId);
+      schoolSubjects = normalizeSchoolSubjects(user?.user_metadata?.school_subjects || []);
       authPanel.hidden = signedIn;
       studyPanel.hidden = !signedIn;
       accountMenuButton.hidden = !signedIn;
+      openGradeHistoryButton.hidden = !signedIn;
       setAccountDrawerView("account");
       setAccountDrawerOpen(false);
       clearStudyAttachment();
@@ -1870,6 +2098,7 @@
       setProviderSettingsStatus("");
       conversations = [];
       gradeHistoryRecords = [];
+      if (!signedIn) schoolSubjects = [];
       gradeHistoryList.replaceChildren();
       setGradeHistoryStatus("");
       conversationList.replaceChildren();
@@ -2168,17 +2397,85 @@
       }
     }
 
+    const standardSchoolSubjects = [
+      "Русский язык", "Кыргызский язык", "Литература", "Английский язык", "Математика",
+      "Алгебра", "Геометрия", "Информатика", "История Кыргызстана", "Всемирная история",
+      "Обществознание", "География", "Биология", "Физика", "Химия", "Физическая культура",
+      "Технология", "Музыка", "Изобразительное искусство"
+    ];
+
+    function renderSchoolSubjectChoices() {
+      schoolSubjectChoices.replaceChildren();
+      const selectedSubjects = new Set(
+        [...schoolSubjectChoices.querySelectorAll("input:checked")]
+          .map((input) => input.value.toLocaleLowerCase("ru"))
+      );
+      const subjects = normalizeSchoolSubjects([...standardSchoolSubjects, ...customSchoolSubjects]);
+      subjects.forEach((subject, index) => {
+        const label = document.createElement("label");
+        label.className = "school-subject-choice";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = subject;
+        checkbox.id = `schoolSubjectOption${index}`;
+        checkbox.checked = selectedSubjects.has(subject.toLocaleLowerCase("ru"));
+        const text = document.createElement("span");
+        text.textContent = subject;
+        label.append(checkbox, text);
+        schoolSubjectChoices.append(label);
+      });
+    }
+
+    function getSelectedSchoolSubjects() {
+      return normalizeSchoolSubjects(
+        [...schoolSubjectChoices.querySelectorAll("input:checked")].map((input) => input.value)
+      );
+    }
+
+    renderSchoolSubjectChoices();
+    addCustomSchoolSubjectButton.addEventListener("click", () => {
+      const subject = customSchoolSubjectInput.value.trim().replace(/\s+/g, " ");
+      if (!subject) {
+        schoolSubjectStatus.textContent = "Введи название предмета.";
+        return;
+      }
+      if (subject.length > 80) {
+        schoolSubjectStatus.textContent = "Название предмета должно быть не длиннее 80 символов.";
+        return;
+      }
+      const existing = [...schoolSubjectChoices.querySelectorAll("input")]
+        .find((input) => input.value.toLocaleLowerCase("ru") === subject.toLocaleLowerCase("ru"));
+      if (existing) {
+        existing.checked = true;
+      } else {
+        customSchoolSubjects.push(subject);
+        renderSchoolSubjectChoices();
+        const choices = schoolSubjectChoices.querySelectorAll("input");
+        choices[choices.length - 1].checked = true;
+      }
+      customSchoolSubjectInput.value = "";
+      schoolSubjectStatus.textContent = "";
+    });
+
     authModeToggle.addEventListener("click", () => {
       isSignUp = !isSignUp;
       authSubmit.textContent = isSignUp ? "Создать аккаунт" : "Войти";
       authModeToggle.textContent = isSignUp ? "Уже есть аккаунт? Войти" : "Создать аккаунт";
       document.querySelector("#password").autocomplete = isSignUp ? "new-password" : "current-password";
+      schoolSubjectSelection.hidden = !isSignUp;
+      schoolSubjectStatus.textContent = "";
       setAuthStatus("");
     });
 
     authForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!supabaseClient) return;
+      const selectedSubjects = isSignUp ? getSelectedSchoolSubjects() : [];
+      if (isSignUp && !selectedSubjects.length) {
+        schoolSubjectStatus.textContent = "Выбери хотя бы один школьный предмет.";
+        setAuthStatus("Для создания аккаунта выбери свои предметы.", true);
+        return;
+      }
       authSubmit.disabled = true;
       authModeToggle.disabled = true;
       setAuthStatus(isSignUp ? "Создаю аккаунт…" : "Выполняю вход…");
@@ -2191,7 +2488,8 @@
           ? await supabaseClient.auth.signUp({
             ...credentials,
             options: {
-              emailRedirectTo: new URL(window.location.pathname, window.location.origin).toString()
+              emailRedirectTo: new URL(window.location.pathname, window.location.origin).toString(),
+              data: { school_subjects: selectedSubjects }
             }
           })
           : await supabaseClient.auth.signInWithPassword(credentials);
