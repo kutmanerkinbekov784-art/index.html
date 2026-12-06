@@ -20,10 +20,106 @@ class GeminiResponseError extends Error {
   }
 }
 
-class OpenAIResponseError extends Error {}
+class OpenAIResponseError extends Error {
+  constructor(message: string, readonly fallbackEligible = false) {
+    super(message);
+  }
+}
+
+class ServiceUnavailableError extends Error {}
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const GENERIC_AI_ERROR = "Сервис ИИ временно недоступен. Проверь ключ Gemini и настройки функции в Supabase.";
+const GENERIC_AI_ERROR = "Сервис ИИ временно недоступен. Проверь API-ключи и настройки функции в Supabase.";
+type AIProvider = "gemini" | "openai";
+
+function supabaseServerConfig() {
+  const url = Deno.env.get("SUPABASE_URL")?.trim();
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  if (!url || !serviceRoleKey) {
+    throw new ServiceUnavailableError("В Edge Function недоступны серверные настройки Supabase.");
+  }
+  return { url: url.replace(/\/+$/, ""), serviceRoleKey };
+}
+
+function authorizedProviderAdmins(): string[] {
+  const value = Deno.env.get("AI_PROVIDER_ADMIN_USER_IDS")?.trim() || "";
+  const ids = value.split(",").map((id) => id.trim());
+  if (ids.length !== 2 || ids.some((id) => !id ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+  ) || new Set(ids.map((id) => id.toLowerCase())).size !== 2) {
+    return [];
+  }
+  return ids.map((id) => id.toLowerCase());
+}
+
+async function authenticatedUserId(request: Request): Promise<string | null> {
+  const authorization = request.headers.get("Authorization");
+  if (!authorization?.startsWith("Bearer ")) return null;
+  const { url, serviceRoleKey } = supabaseServerConfig();
+  let response: Response;
+  try {
+    response = await fetch(`${url}/auth/v1/user`, {
+      headers: { apikey: serviceRoleKey, Authorization: authorization },
+    });
+  } catch {
+    throw new ServiceUnavailableError("Не удалось проверить сессию Supabase.");
+  }
+  if (!response.ok) return null;
+  const user = await response.json().catch(() => null);
+  return isRecord(user) && typeof user.id === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(user.id)
+    ? user.id.toLowerCase()
+    : null;
+}
+
+async function readPrimaryProvider(): Promise<AIProvider> {
+  const { url, serviceRoleKey } = supabaseServerConfig();
+  let response: Response;
+  try {
+    response = await fetch(`${url}/rest/v1/site_ai_settings?id=eq.1&select=primary_provider`, {
+      headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+    });
+  } catch {
+    throw new ServiceUnavailableError("Не удалось загрузить глобальную настройку ИИ.");
+  }
+  if (!response.ok) {
+    console.error("Global AI provider read failed:", { status: response.status });
+    throw new ServiceUnavailableError("Не удалось загрузить глобальную настройку ИИ.");
+  }
+  const rows = await response.json().catch(() => null);
+  if (!Array.isArray(rows) || rows.length !== 1 ||
+    (rows[0]?.primary_provider !== "gemini" && rows[0]?.primary_provider !== "openai")) {
+    throw new ServiceUnavailableError("Глобальная настройка ИИ не найдена. Выполни миграции Supabase.");
+  }
+  return rows[0].primary_provider;
+}
+
+async function writePrimaryProvider(provider: AIProvider): Promise<void> {
+  const { url, serviceRoleKey } = supabaseServerConfig();
+  let response: Response;
+  try {
+    response = await fetch(`${url}/rest/v1/site_ai_settings?id=eq.1`, {
+      method: "PATCH",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+      },
+      body: JSON.stringify({ primary_provider: provider, updated_at: new Date().toISOString() }),
+    });
+  } catch {
+    throw new ServiceUnavailableError("Не удалось сохранить глобальную настройку ИИ.");
+  }
+  if (!response.ok) {
+    console.error("Global AI provider update failed:", { status: response.status });
+    throw new ServiceUnavailableError("Не удалось сохранить глобальную настройку ИИ.");
+  }
+  const rows = await response.json().catch(() => null);
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.primary_provider !== provider) {
+    throw new ServiceUnavailableError("Глобальная настройка ИИ не найдена. Выполни миграции Supabase.");
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -132,6 +228,18 @@ function shouldFallbackToOpenAI(httpStatus: number, body: unknown): boolean {
   const message = typeof error.message === "string" ? error.message.slice(0, 2000) : "";
   return status === "RESOURCE_EXHAUSTED" || status === "RATE_LIMIT_EXCEEDED" ||
     /\b(?:rate[- ]?limit(?:ed|ing)?|quota(?:\s+(?:exceeded|limit|exhausted))?|capacity|overload(?:ed)?|resource[_ -]?exhausted|too many requests)\b/i
+      .test(message);
+}
+
+function shouldFallbackToGemini(httpStatus: number, body: unknown): boolean {
+  if (httpStatus === 503) return true;
+  if (httpStatus !== 429 || !isRecord(body) || !isRecord(body.error)) return false;
+  const error = body.error;
+  const code = typeof error.code === "string" ? error.code : "";
+  const type = typeof error.type === "string" ? error.type : "";
+  const message = typeof error.message === "string" ? error.message.slice(0, 2000) : "";
+  return /rate_limit|overload|capacity|server_error/i.test(`${code} ${type}`) ||
+    /\b(?:rate[- ]?limit(?:ed|ing)?|quota(?:\s+(?:exceeded|limit|exhausted))?|capacity|overload(?:ed)?|too many requests)\b/i
       .test(message);
 }
 
@@ -307,6 +415,7 @@ async function askOpenAI(
   }
   if (!response.ok) {
     const errorBody = await response.json().catch(() => null);
+    const fallbackEligible = shouldFallbackToGemini(response.status, errorBody);
     const errorMessage = isRecord(errorBody) && isRecord(errorBody.error) &&
         typeof errorBody.error.message === "string"
       ? sanitizeGeminiMessage(errorBody.error.message.slice(0, 2000), apiKey)
@@ -320,7 +429,7 @@ async function askOpenAI(
       type: errorType,
       message: errorMessage.slice(0, 1000),
     });
-    throw new OpenAIResponseError(GENERIC_AI_ERROR);
+    throw new OpenAIResponseError(GENERIC_AI_ERROR, fallbackEligible);
   }
   const result = await response.json();
   const outputText: string[] = [];
@@ -340,26 +449,45 @@ async function askOpenAI(
 }
 
 async function askWithFallback(
-  geminiApiKey: string,
+  primaryProvider: AIProvider,
   systemInstruction: string,
   prompt: string,
   history: HistoryMessage[] = [],
   json = false,
   image?: TutorImage,
 ) {
+  const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+  const openAIApiKey = Deno.env.get("OPENAI_API_KEY");
+  const primaryKey = primaryProvider === "gemini" ? geminiApiKey : openAIApiKey;
+  if (!primaryKey) {
+    throw new ServiceUnavailableError(primaryProvider === "gemini"
+      ? "В Supabase не задан секрет GEMINI_API_KEY."
+      : "В Supabase не задан секрет OPENAI_API_KEY.");
+  }
+  const askProvider = (provider: AIProvider, apiKey: string) => provider === "gemini"
+    ? askGemini(apiKey, systemInstruction, prompt, history, json, image)
+    : askOpenAI(apiKey, systemInstruction, prompt, history, json, image);
+  const primaryErrorIsOverload = (error: unknown) =>
+    primaryProvider === "gemini"
+      ? error instanceof GeminiResponseError && error.fallbackEligible
+      : error instanceof OpenAIResponseError && error.fallbackEligible;
+
   try {
-    return await askGemini(geminiApiKey, systemInstruction, prompt, history, json, image);
+    return await askProvider(primaryProvider, primaryKey);
   } catch (error) {
-    if (!(error instanceof GeminiResponseError) || !error.fallbackEligible) throw error;
-    const openAIApiKey = Deno.env.get("OPENAI_API_KEY");
-    if (!openAIApiKey) {
-      console.error("OpenAI fallback unavailable: OPENAI_API_KEY is not configured");
+    if (!primaryErrorIsOverload(error)) throw error;
+    const fallbackProvider: AIProvider = primaryProvider === "gemini" ? "openai" : "gemini";
+    const fallbackKey = fallbackProvider === "gemini" ? geminiApiKey : openAIApiKey;
+    if (!fallbackKey) {
+      console.error(`${fallbackProvider} fallback unavailable: API key is not configured`);
       throw error;
     }
     try {
-      return await askOpenAI(openAIApiKey, systemInstruction, prompt, history, json, image);
+      return await askProvider(fallbackProvider, fallbackKey);
     } catch (fallbackError) {
-      if (fallbackError instanceof OpenAIResponseError) throw error;
+      if (fallbackError instanceof GeminiResponseError || fallbackError instanceof OpenAIResponseError) {
+        throw error;
+      }
       throw fallbackError;
     }
   }
@@ -368,19 +496,37 @@ async function askWithFallback(
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return jsonResponse({ error: "Поддерживается только POST-запрос." }, 405);
-  if (!request.headers.get("Authorization")?.startsWith("Bearer ")) {
-    return jsonResponse({ error: "Войди в аккаунт, чтобы пользоваться помощником." }, 401);
-  }
-
-  const apiKey = Deno.env.get("GEMINI_API_KEY");
-  if (!apiKey) return jsonResponse({ error: "В Supabase не задан секрет GEMINI_API_KEY. Инструкция есть в README.md." }, 503);
 
   try {
+    const userId = await authenticatedUserId(request);
+    if (!userId) return jsonResponse({ error: "Войди в аккаунт, чтобы пользоваться помощником." }, 401);
     const body = await request.json();
+    if (body.mode === "provider-settings") {
+      return jsonResponse({
+        primaryProvider: await readPrimaryProvider(),
+        canManageProvider: authorizedProviderAdmins().includes(userId),
+      });
+    }
+    if (body.mode === "set-provider") {
+      if (!authorizedProviderAdmins().includes(userId)) {
+        return jsonResponse({ error: "Нет доступа к переключению основного ИИ-провайдера." }, 403);
+      }
+      if (body.provider !== "gemini" && body.provider !== "openai") {
+        return jsonResponse({ error: "Выбери Gemini или OpenAI." }, 400);
+      }
+      await writePrimaryProvider(body.provider);
+      return jsonResponse({ primaryProvider: body.provider, canManageProvider: true });
+    }
+
     if (body.mode !== "explain" && body.image !== undefined) {
       throw new Error("Изображение можно отправить только вместе с вопросом помощнику.");
     }
     const image = body.mode === "explain" ? parseTutorImage(body.image) : undefined;
+    const tokenSecret = Deno.env.get("GEMINI_API_KEY") || Deno.env.get("OPENAI_API_KEY") ||
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!tokenSecret) {
+      throw new ServiceUnavailableError("В Supabase не задан ключ для защиты тестов.");
+    }
     const problem = body.mode === "grade"
       ? ""
       : body.mode === "explain"
@@ -390,6 +536,7 @@ Deno.serve(async (request) => {
 
     if (body.mode === "explain") {
       if (!problem && !image) throw new Error("Напиши вопрос или прикрепи изображение.");
+      const primaryProvider = await readPrimaryProvider();
       const history = Array.isArray(body.history)
         ? body.history.slice(-8).map((item: HistoryMessage) => {
           if (!item || !["user", "model"].includes(item.role) || typeof item.text !== "string" || item.text.length > 4000) {
@@ -399,7 +546,7 @@ Deno.serve(async (request) => {
         })
         : [];
       text = await askWithFallback(
-        apiKey,
+        primaryProvider,
         "Ты доброжелательный русскоязычный репетитор. Пиши естественно и понятно для школьника: коротко представь, что нужно найти или понять, затем объясни решение по пронумерованным шагам и закончи ясным итогом. Используй короткие предложения, без канцелярита, лишнего жаргона и повторов. Объясняй, почему выполняется каждый важный шаг. Если используешь математический или предметный термин, сразу поясни его простыми словами. Подстраивай объяснение под предмет и возраст только если пользователь прямо указал их в задаче или истории. Сохраняй формулы и обозначения точными и поясняй смысл символов, если это нужно для понимания. Проверяй расчёты и опирайся на условие и достоверные сведения; не выдумывай факты и не угадывай недостающие данные. Если для решения не хватает условия, сначала задай конкретный уточняющий вопрос. Не добавляй лишнее задание в конце, если оно не помогает понять ответ. Верни только JSON-объект с полями answer и title. В answer помести полное объяснение в обычном Markdown. В title дай короткое название всего разговора на русском (3–7 слов, не длиннее 80 символов), учитывая историю и новый вопрос; не используй кавычки, вступление или точку в конце.",
         problem || "Внимательно прочитай изображение и объясни задачу на нём простыми словами и по шагам. Если условие неразборчиво, попроси прислать более чёткое фото.",
         history,
@@ -425,8 +572,9 @@ Deno.serve(async (request) => {
     }
 
     if (body.mode === "quiz") {
+      const primaryProvider = await readPrimaryProvider();
       text = await askWithFallback(
-        apiKey,
+        primaryProvider,
         "Ты составляешь короткие учебные тесты на простом естественном русском языке. Верни только JSON-объект с полями question (строка), options (ровно 4 строки), answerIndex (целое число от 0 до 3) и explanation (краткое и понятное объяснение верного ответа). Проверь понимание темы, а не запоминание случайных деталей. Подстраивай формулировки под предмет и возраст только если они указаны пользователем. Если используешь специальный термин, поясни его простыми словами. Используй только сведения из задачи и надёжные общеизвестные правила; не выдумывай факты и не добавляй неподтверждённые условия. Вопрос и варианты должны быть короткими, однозначными и соответствовать теме.",
         `Составь один подходящий вопрос с четырьмя вариантами ответа по теме этой задачи. Не включай решение в вопрос. В объяснении укажи, почему верный вариант подходит. Тема/задача: ${problem}`,
         [],
@@ -446,7 +594,7 @@ Deno.serve(async (request) => {
         answerIndex: quiz.answerIndex,
         explanation: quiz.explanation,
         expiresAt: Date.now() + 30 * 60 * 1000,
-      }, apiKey);
+      }, tokenSecret);
       return jsonResponse({ question: quiz.question, options: quiz.options, quizToken });
     }
 
@@ -454,7 +602,7 @@ Deno.serve(async (request) => {
       if (!Number.isInteger(body.selectedIndex) || body.selectedIndex < 0 || body.selectedIndex > 3) {
         throw new Error("Вариант ответа передан в неверном формате.");
       }
-      const quiz = await readQuizToken(body.quizToken, apiKey);
+      const quiz = await readQuizToken(body.quizToken, tokenSecret);
       const correct = body.selectedIndex === quiz.answerIndex;
       return jsonResponse({
         correct,
@@ -467,10 +615,12 @@ Deno.serve(async (request) => {
   } catch (error) {
     const message = error instanceof GeminiResponseError
       ? error.message
+      : error instanceof OpenAIResponseError
+      ? error.message
       : error instanceof Error
       ? error.message
       : "Не удалось обработать запрос.";
     console.error("Study assistant request failed:", message);
-    return jsonResponse({ error: message }, 400);
+    return jsonResponse({ error: message }, error instanceof ServiceUnavailableError ? 503 : 400);
   }
 });
