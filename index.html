@@ -335,7 +335,6 @@
       <button class="nav-button" type="button" data-page="gradesPage" aria-current="false">Четвертные оценки</button>
       <button class="nav-button" type="button" data-page="collegePage" aria-current="false">Оценки в колледже</button>
       <button class="nav-button" type="button" data-page="studyPage" aria-current="page">Помощник по учёбе</button>
-      <button id="openGradeHistoryNav" class="nav-button" type="button" hidden>Мои оценки</button>
     </nav>
     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Аккаунт и история чатов" aria-expanded="false" aria-controls="accountDrawer" hidden>⋮</button>
   </header>
@@ -538,7 +537,7 @@
   <script>
     const menuToggle = document.querySelector("#menuToggle");
     const siteNav = document.querySelector("#siteNav");
-    const navButtons = [...document.querySelectorAll(".nav-button[data-page]")];
+    const navButtons = [...document.querySelectorAll(".nav-button")];
     const pages = [...document.querySelectorAll("main > .page")];
 
     function showPage(pageId) {
@@ -1256,7 +1255,6 @@
     const closeAccountDrawerButton = document.querySelector("#closeAccountDrawer");
     const accountDetails = document.querySelector("#accountDetails");
     const drawerHistory = document.querySelector("#drawerHistory");
-    const openGradeHistoryNavButton = document.querySelector("#openGradeHistoryNav");
     const openGradeHistoryButton = document.querySelector("#openGradeHistory");
     const gradeHistoryPanel = document.querySelector("#gradeHistoryPanel");
     const backFromGradeHistoryButton = document.querySelector("#backFromGradeHistory");
@@ -1582,8 +1580,6 @@
 
     function openAccountGradeHistory() {
       if (!currentUserId) return;
-      siteNav.classList.remove("open");
-      menuToggle.setAttribute("aria-expanded", "false");
       setAccountDrawerView("grades");
       setAccountDrawerOpen(true);
       void loadGradeHistory();
@@ -1852,7 +1848,6 @@
       authPanel.hidden = signedIn;
       studyPanel.hidden = !signedIn;
       accountMenuButton.hidden = !signedIn;
-      openGradeHistoryNavButton.hidden = !signedIn;
       setAccountDrawerView("account");
       setAccountDrawerOpen(false);
       clearStudyAttachment();
@@ -2248,7 +2243,6 @@
     });
     closeAccountDrawerButton.addEventListener("click", () => setAccountDrawerOpen(false));
     accountDrawerBackdrop.addEventListener("click", () => setAccountDrawerOpen(false));
-    openGradeHistoryNavButton.addEventListener("click", openAccountGradeHistory);
     openGradeHistoryButton.addEventListener("click", openAccountGradeHistory);
     backFromGradeHistoryButton.addEventListener("click", () => setAccountDrawerView("account"));
     primaryProviderSelect.addEventListener("change", async () => {
