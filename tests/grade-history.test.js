@@ -1,6 +1,54 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createCollegeRecord, createQuarterlyRecords } = require("../grade-history.js");
+const {
+  appendQuarterlyMark,
+  calculateQuarterlyResult,
+  createCollegeRecord,
+  createQuarterlyRecords,
+  mergeQuarterlyRecords
+} = require("../grade-history.js");
+
+test("quarterly marks append without replacing existing marks and recalculate target counts", () => {
+  const marks = appendQuarterlyMark([4, 3, 5], 2);
+
+  assert.deepEqual(marks, [4, 3, 5, 2]);
+  assert.deepEqual(calculateQuarterlyResult(marks), {
+    average: 3.5,
+    grade: 4,
+    target_grade: 5,
+    needed: 8
+  });
+  assert.throws(() => appendQuarterlyMark(marks, 6), { name: "TypeError" });
+});
+
+test("quarterly history merges older subject marks into one latest summary", () => {
+  const [merged] = mergeQuarterlyRecords([
+    {
+      id: "older",
+      calculator_type: "quarterly",
+      subject: "Математика",
+      marks: [5, 4],
+      created_at: "2026-01-01T00:00:00.000Z"
+    },
+    {
+      id: "newer",
+      calculator_type: "quarterly",
+      subject: " математика ",
+      marks: [3],
+      created_at: "2026-01-02T00:00:00.000Z"
+    }
+  ]);
+
+  assert.equal(merged.record.id, "newer");
+  assert.deepEqual(merged.record.marks, [5, 4, 3]);
+  assert.deepEqual(merged.record.result, {
+    average: 4,
+    grade: 4,
+    target_grade: 5,
+    needed: 3
+  });
+  assert.deepEqual(merged.duplicateIds, ["older"]);
+});
 
 test("quarterly history keeps each subject's marks and calculated grade", () => {
   const records = createQuarterlyRecords(
