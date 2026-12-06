@@ -16,7 +16,7 @@
       font-family: Arial, sans-serif;
     }
 
-    button, input { font: inherit; }
+    button, input, select { font: inherit; }
     button { cursor: pointer; }
 
     .site-header {
@@ -71,7 +71,7 @@
     h2 { color: #2864d7; }
     .description { color: #52617a; text-align: center; line-height: 1.5; }
     label { display: block; margin: 20px 0 8px; font-weight: bold; }
-    input, .text-input {
+    input, select, .text-input {
       width: 100%;
       padding: 14px;
       border: 1px solid #bdc9dc;
@@ -170,6 +170,10 @@
     .account-details { margin-top: 18px; padding: 14px; border: 1px solid #e0e8f4; border-radius: 12px; background: #f7f9fd; }
     .account-details h3, .drawer-history-heading h3 { margin: 0 0 10px; color: #2864d7; }
     .account-email { margin: 0; overflow-wrap: anywhere; }
+    .provider-settings { margin-top: 14px; padding: 14px; border: 1px solid #e0e8f4; border-radius: 12px; background: #f7f9fd; }
+    .provider-settings h3 { margin: 0 0 8px; color: #2864d7; }
+    .provider-settings label { margin: 10px 0 6px; }
+    .provider-settings select { width: 100%; }
     .password-change-form { margin-top: 14px; }
     .password-change-form label { margin: 0 0 6px; font-size: 14px; }
     .password-input-row { display: flex; gap: 6px; }
@@ -335,6 +339,16 @@
         <button id="changePasswordButton" class="secondary-button" type="submit">Сменить пароль</button>
       </form>
       <p id="accountStatus" class="hint drawer-status" role="status" aria-live="polite"></p>
+    </section>
+    <section id="providerSettings" class="provider-settings" aria-labelledby="providerSettingsTitle" hidden>
+      <h3 id="providerSettingsTitle">Основной ИИ для всех аккаунтов</h3>
+      <p class="hint">Изменить настройку могут только два назначенных аккаунта. При перегрузке запрос автоматически переключится на другого провайдера. OpenAI API оплачивается отдельно от подписки ChatGPT.</p>
+      <label for="primaryProviderSelect">Основной провайдер</label>
+      <select id="primaryProviderSelect">
+        <option value="gemini">Gemini</option>
+        <option value="openai">OpenAI API</option>
+      </select>
+      <p id="providerSettingsStatus" class="hint drawer-status" role="status" aria-live="polite"></p>
     </section>
     <section class="drawer-history" aria-labelledby="drawerHistoryTitle">
       <div class="drawer-history-heading">
@@ -1188,6 +1202,9 @@
     const closeAccountDrawerButton = document.querySelector("#closeAccountDrawer");
     const accountEmail = document.querySelector("#accountEmail");
     const accountStatus = document.querySelector("#accountStatus");
+    const providerSettings = document.querySelector("#providerSettings");
+    const primaryProviderSelect = document.querySelector("#primaryProviderSelect");
+    const providerSettingsStatus = document.querySelector("#providerSettingsStatus");
     const passwordChangeForm = document.querySelector("#passwordChangeForm");
     const newAccountPassword = document.querySelector("#newAccountPassword");
     const togglePasswordVisibility = document.querySelector("#togglePasswordVisibility");
@@ -1438,6 +1455,12 @@
       accountStatus.classList.toggle("success", Boolean(message) && !isError);
     }
 
+    function setProviderSettingsStatus(message, isError = false) {
+      providerSettingsStatus.textContent = message;
+      providerSettingsStatus.classList.toggle("error", isError);
+      providerSettingsStatus.classList.toggle("success", Boolean(message) && !isError);
+    }
+
     function setAccountDrawerOpen(isOpen) {
       const wasOpen = !accountDrawer.hidden;
       const shouldOpen = isOpen && Boolean(currentUserId);
@@ -1445,7 +1468,10 @@
       accountDrawerBackdrop.hidden = !shouldOpen;
       accountDrawer.setAttribute("aria-hidden", String(!shouldOpen));
       accountMenuButton.setAttribute("aria-expanded", String(shouldOpen));
-      if (shouldOpen) closeAccountDrawerButton.focus();
+      if (shouldOpen) {
+        closeAccountDrawerButton.focus();
+        void loadProviderSettings(currentUserId, authGeneration);
+      }
       else if (wasOpen && !accountMenuButton.hidden) accountMenuButton.focus();
     }
 
@@ -1627,6 +1653,9 @@
       togglePasswordVisibility.textContent = "Показать";
       togglePasswordVisibility.setAttribute("aria-pressed", "false");
       setAccountStatus("");
+      providerSettings.hidden = true;
+      primaryProviderSelect.disabled = false;
+      setProviderSettingsStatus("");
       conversations = [];
       conversationList.replaceChildren();
       resetConversationView();
@@ -1638,10 +1667,33 @@
         accountEmail.textContent = user.email || "Адрес не указан";
         setHistoryStatus("Загружаю историю…");
         void loadConversationList(userId, generation);
+        void loadProviderSettings(userId, generation);
       } else {
         accountEmail.textContent = "";
         setHistoryStatus("");
         updateHistoryControls();
+      }
+    }
+
+    async function loadProviderSettings(userId, generation) {
+      try {
+        const settings = await invokeTutor({ mode: "provider-settings" });
+        if (generation !== authGeneration || currentUserId !== userId) return;
+        if (settings.primaryProvider !== "gemini" && settings.primaryProvider !== "openai") {
+          throw new Error("Сервер вернул неизвестного ИИ-провайдера.");
+        }
+        if (accountStatus.textContent.startsWith("Не удалось загрузить глобальную настройку ИИ:")) {
+          setAccountStatus("");
+        }
+        providerSettings.hidden = !settings.canManageProvider;
+        if (!settings.canManageProvider) return;
+        primaryProviderSelect.value = settings.primaryProvider;
+        providerSettings.dataset.provider = settings.primaryProvider;
+        setProviderSettingsStatus("");
+      } catch (error) {
+        if (generation === authGeneration && currentUserId === userId) {
+          setAccountStatus(`Не удалось загрузить глобальную настройку ИИ: ${error.message}`, true);
+        }
       }
     }
 
@@ -1973,6 +2025,34 @@
     accountMenuButton.addEventListener("click", () => setAccountDrawerOpen(true));
     closeAccountDrawerButton.addEventListener("click", () => setAccountDrawerOpen(false));
     accountDrawerBackdrop.addEventListener("click", () => setAccountDrawerOpen(false));
+    primaryProviderSelect.addEventListener("change", async () => {
+      const userId = currentUserId;
+      const generation = authGeneration;
+      const previousProvider = providerSettings.dataset.provider;
+      const requestedProvider = primaryProviderSelect.value;
+      if (!userId || !["gemini", "openai"].includes(requestedProvider)) return;
+      primaryProviderSelect.disabled = true;
+      setProviderSettingsStatus("Сохраняю общую настройку…");
+      try {
+        const settings = await invokeTutor({ mode: "set-provider", provider: requestedProvider });
+        if (generation !== authGeneration || currentUserId !== userId) return;
+        if (settings.primaryProvider !== requestedProvider) {
+          throw new Error("Сервер не подтвердил выбранного провайдера.");
+        }
+        providerSettings.dataset.provider = settings.primaryProvider;
+        primaryProviderSelect.value = settings.primaryProvider;
+        setProviderSettingsStatus("Настройка сохранена для всех аккаунтов.");
+      } catch (error) {
+        if (generation === authGeneration && currentUserId === userId) {
+          primaryProviderSelect.value = previousProvider;
+          setProviderSettingsStatus(`Не удалось сохранить настройку: ${error.message}`, true);
+        }
+      } finally {
+        if (generation === authGeneration && currentUserId === userId) {
+          primaryProviderSelect.disabled = false;
+        }
+      }
+    });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !accountDrawer.hidden) setAccountDrawerOpen(false);
     });
