@@ -164,6 +164,7 @@
       background: white;
       box-shadow: -8px 0 32px #17233c24;
     }
+    .account-drawer-header, .account-details, .provider-settings, .account-drawer-footer { flex-shrink: 0; }
     .account-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .account-drawer-header h2 { margin: 0; }
     .account-drawer-header button { width: auto; margin: 0; padding: 8px 12px; }
@@ -181,10 +182,10 @@
     .password-input-row button { width: auto; margin: 0; padding: 8px 10px; }
     .password-change-form > button { width: 100%; margin-top: 8px; padding: 10px; }
     .drawer-status { min-height: 1.5em; margin: 8px 0 0; }
-    .drawer-history { display: flex; min-height: 0; flex: 1; flex-direction: column; margin-top: 20px; }
+    .drawer-history { display: flex; min-height: 180px; flex: 1 1 180px; flex-direction: column; margin-top: 20px; }
     .drawer-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .drawer-history-heading button { width: auto; margin: 0; padding: 8px 10px; }
-    .drawer-history .conversation-list { max-height: none; flex: 1; align-content: start; overflow-y: auto; }
+    .drawer-history .conversation-list { min-height: 0; max-height: none; flex: 1; align-content: start; overflow-y: auto; }
     .account-drawer-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e0e8f4; }
     .account-drawer-footer button { width: 100%; margin: 0; }
     .account-details[hidden], .drawer-history[hidden], .grade-history-panel[hidden] { display: none; }
@@ -322,6 +323,7 @@
       .account-menu-button { order: 1; width: 40px; height: 40px; flex-basis: 40px; }
       .site-nav { order: 2; }
       .account-drawer { width: min(360px, 94vw); padding: 16px; }
+      .account-details { max-height: min(230px, 30vh); overflow-y: auto; }
     }
   </style>
 </head>
@@ -333,6 +335,7 @@
       <button class="nav-button" type="button" data-page="gradesPage" aria-current="false">Четвертные оценки</button>
       <button class="nav-button" type="button" data-page="collegePage" aria-current="false">Оценки в колледже</button>
       <button class="nav-button" type="button" data-page="studyPage" aria-current="page">Помощник по учёбе</button>
+      <button id="openGradeHistoryNav" class="nav-button" type="button" hidden>Мои оценки</button>
     </nav>
     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Аккаунт и история чатов" aria-expanded="false" aria-controls="accountDrawer" hidden>⋮</button>
   </header>
@@ -360,7 +363,6 @@
     </section>
     <section id="providerSettings" class="provider-settings" aria-labelledby="providerSettingsTitle" hidden>
       <h3 id="providerSettingsTitle">Основной ИИ для всех аккаунтов</h3>
-      <p class="hint">Изменить настройку могут только два назначенных аккаунта. При перегрузке запрос автоматически переключится на другого провайдера. OpenAI API оплачивается отдельно от подписки ChatGPT.</p>
       <label for="primaryProviderSelect">Основной провайдер</label>
       <select id="primaryProviderSelect">
         <option value="gemini">Gemini</option>
@@ -536,7 +538,7 @@
   <script>
     const menuToggle = document.querySelector("#menuToggle");
     const siteNav = document.querySelector("#siteNav");
-    const navButtons = [...document.querySelectorAll(".nav-button")];
+    const navButtons = [...document.querySelectorAll(".nav-button[data-page]")];
     const pages = [...document.querySelectorAll("main > .page")];
 
     function showPage(pageId) {
@@ -1254,6 +1256,7 @@
     const closeAccountDrawerButton = document.querySelector("#closeAccountDrawer");
     const accountDetails = document.querySelector("#accountDetails");
     const drawerHistory = document.querySelector("#drawerHistory");
+    const openGradeHistoryNavButton = document.querySelector("#openGradeHistoryNav");
     const openGradeHistoryButton = document.querySelector("#openGradeHistory");
     const gradeHistoryPanel = document.querySelector("#gradeHistoryPanel");
     const backFromGradeHistoryButton = document.querySelector("#backFromGradeHistory");
@@ -1577,6 +1580,15 @@
       gradeHistoryPanel.hidden = !showingGrades;
     }
 
+    function openAccountGradeHistory() {
+      if (!currentUserId) return;
+      siteNav.classList.remove("open");
+      menuToggle.setAttribute("aria-expanded", "false");
+      setAccountDrawerView("grades");
+      setAccountDrawerOpen(true);
+      void loadGradeHistory();
+    }
+
     function showConversationTitle(title) {
       activeConversationTitle.textContent = title;
       activeConversationTitle.hidden = false;
@@ -1840,6 +1852,7 @@
       authPanel.hidden = signedIn;
       studyPanel.hidden = !signedIn;
       accountMenuButton.hidden = !signedIn;
+      openGradeHistoryNavButton.hidden = !signedIn;
       setAccountDrawerView("account");
       setAccountDrawerOpen(false);
       clearStudyAttachment();
@@ -2235,10 +2248,8 @@
     });
     closeAccountDrawerButton.addEventListener("click", () => setAccountDrawerOpen(false));
     accountDrawerBackdrop.addEventListener("click", () => setAccountDrawerOpen(false));
-    openGradeHistoryButton.addEventListener("click", () => {
-      setAccountDrawerView("grades");
-      void loadGradeHistory();
-    });
+    openGradeHistoryNavButton.addEventListener("click", openAccountGradeHistory);
+    openGradeHistoryButton.addEventListener("click", openAccountGradeHistory);
     backFromGradeHistoryButton.addEventListener("click", () => setAccountDrawerView("account"));
     primaryProviderSelect.addEventListener("change", async () => {
       const userId = currentUserId;
