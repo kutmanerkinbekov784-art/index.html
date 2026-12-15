@@ -314,6 +314,15 @@
     .custom-subject-row { display: flex; gap: 8px; margin-top: 10px; }
     .custom-subject-row input { min-width: 0; flex: 1; }
     .custom-subject-row button { width: auto; margin: 0; }
+    .schedule-intro { margin-bottom: 20px; }
+    .schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+    .schedule-actions button { width: auto; margin: 0; }
+    .schedule-entry-list { display: grid; gap: 10px; }
+    .schedule-entry { display: grid; grid-template-columns: minmax(130px, 1fr) 90px 110px minmax(140px, 1.5fr) auto; align-items: end; gap: 8px; padding: 12px; border: 1px solid #d5e0f2; border-radius: 12px; background: #f7f9fd; }
+    .schedule-entry label { min-width: 0; margin: 0; color: #52617a; font-size: 13px; }
+    .schedule-entry input, .schedule-entry select { min-width: 0; margin-top: 5px; padding: 10px; }
+    .schedule-entry .secondary-button { margin: 0; padding: 9px 10px; }
+    .schedule-save { margin-top: 16px !important; }
 
     @media (max-width: 480px) {
       .grade-chat-log { min-height: 200px; max-height: 52vh; padding: 10px; }
@@ -322,6 +331,9 @@
       .grade-send-button { width: 50px !important; padding: 0 !important; font-size: 0; }
       .grade-send-button::before { content: "➤"; font-size: 20px; }
       .college-field-grid { grid-template-columns: 1fr; }
+      .schedule-entry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .schedule-entry label:nth-child(4) { grid-column: 1 / -1; }
+      .schedule-entry .secondary-button { justify-self: start; }
     }
 
     @media (max-width: 620px) {
@@ -346,6 +358,7 @@
       <button class="nav-button" type="button" data-page="gradesPage" aria-current="false">Четвертные оценки</button>
       <button class="nav-button" type="button" data-page="collegePage" aria-current="false">Оценки в колледже</button>
       <button id="openGradeHistory" class="nav-button" type="button" aria-current="false" hidden>Мои оценки</button>
+      <button id="openSchedulePage" class="nav-button" type="button" data-page="weeklySchedulePage" aria-current="false" hidden>Расписание</button>
       <button class="nav-button" type="button" data-page="studyPage" aria-current="page">Помощник по учёбе</button>
     </nav>
     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Аккаунт и история чатов" aria-expanded="false" aria-controls="accountDrawer" hidden>⋮</button>
@@ -482,6 +495,21 @@
       <p id="collegeHistorySaveStatus" class="hint" role="status" aria-live="polite"></p>
     </section>
 
+    <section id="weeklySchedulePage" class="page" hidden>
+      <h1>Расписание уроков</h1>
+      <p class="description schedule-intro">Заполни расписание на понедельник–пятницу один раз — оно будет повторяться каждую неделю, пока ты его не изменишь. Предметы из выбранного при регистрации списка доступны как подсказки.</p>
+      <div class="schedule-actions">
+        <button id="addScheduleLesson" class="secondary-button" type="button">Добавить урок</button>
+        <input id="schedulePhoto" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Выбрать или сфотографировать расписание" hidden>
+        <button id="schedulePhotoButton" class="secondary-button" type="button">Импортировать с фото</button>
+      </div>
+      <p class="hint">Фото распознаётся прямо в браузере и не отправляется на сервер. Проверь и исправь все распознанные строки, затем отдельно нажми «Сохранить расписание».</p>
+      <datalist id="scheduleSubjectSuggestions"></datalist>
+      <div id="scheduleEntries" class="schedule-entry-list" aria-label="Редактируемые уроки расписания"></div>
+      <p id="scheduleStatus" class="hint" role="status" aria-live="polite"></p>
+      <button id="saveSchedule" class="primary-button schedule-save" type="button">Сохранить расписание</button>
+    </section>
+
     <section id="studyPage" class="page">
       <h1>Помощник по учёбе</h1>
       <p class="description">Привет, ученик или студент, я твой ИИ-помощник по учёбе. Разберём задачу так, чтобы ты понял тему и смог решить похожие сам.</p>
@@ -556,6 +584,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js"></script>
   <script src="./grade-history.js"></script>
+  <script src="./schedule.js"></script>
   <script>
     const menuToggle = document.querySelector("#menuToggle");
     const siteNav = document.querySelector("#siteNav");
@@ -1267,6 +1296,14 @@
     const accountDetails = document.querySelector("#accountDetails");
     const drawerHistory = document.querySelector("#drawerHistory");
     const openGradeHistoryButton = document.querySelector("#openGradeHistory");
+    const openSchedulePageButton = document.querySelector("#openSchedulePage");
+    const scheduleEntriesContainer = document.querySelector("#scheduleEntries");
+    const scheduleStatus = document.querySelector("#scheduleStatus");
+    const schedulePhoto = document.querySelector("#schedulePhoto");
+    const schedulePhotoButton = document.querySelector("#schedulePhotoButton");
+    const addScheduleLessonButton = document.querySelector("#addScheduleLesson");
+    const saveScheduleButton = document.querySelector("#saveSchedule");
+    const scheduleSubjectSuggestions = document.querySelector("#scheduleSubjectSuggestions");
     const gradeHistoryPanel = document.querySelector("#gradeHistoryPanel");
     const backFromGradeHistoryButton = document.querySelector("#backFromGradeHistory");
     const gradeHistoryStatus = document.querySelector("#gradeHistoryStatus");
@@ -1328,6 +1365,7 @@
     let conversations = [];
     let gradeHistoryRecords = [];
     let schoolSubjects = [];
+    let scheduleEntries = [];
     let customSchoolSubjects = [];
     let currentConversationId = null;
     let currentConversationTitle = "";
@@ -1551,6 +1589,216 @@
         });
       return [...unique.values()];
     }
+
+    function setScheduleStatus(message, isError = false, isSuccess = false) {
+      scheduleStatus.textContent = message;
+      scheduleStatus.classList.toggle("error", isError);
+      scheduleStatus.classList.toggle("success", isSuccess);
+    }
+
+    function setScheduleControlsDisabled(disabled) {
+      schedulePhotoButton.disabled = disabled;
+      addScheduleLessonButton.disabled = disabled;
+      saveScheduleButton.disabled = disabled;
+      scheduleEntriesContainer.querySelectorAll("input, select, button")
+        .forEach((control) => { control.disabled = disabled; });
+    }
+
+    function readScheduleEditorRows() {
+      return [...scheduleEntriesContainer.querySelectorAll(".schedule-entry")].map((row) => ({
+        day: Number(row.querySelector('[data-field="day"]').value),
+        lessonNumber: Number(row.querySelector('[data-field="lessonNumber"]').value),
+        startTime: row.querySelector('[data-field="startTime"]').value,
+        subject: row.querySelector('[data-field="subject"]').value.trim()
+      }));
+    }
+
+    function renderScheduleRows(entries) {
+      scheduleSubjectSuggestions.replaceChildren();
+      normalizeSchoolSubjects([
+        ...schoolSubjects,
+        ...gradeHistoryRecords.map((record) => record.subject)
+      ]).forEach((subject) => {
+        const option = document.createElement("option");
+        option.value = subject;
+        scheduleSubjectSuggestions.append(option);
+      });
+
+      scheduleEntriesContainer.replaceChildren();
+      entries.forEach((entry, index) => {
+        const row = document.createElement("div");
+        row.className = "schedule-entry";
+
+        const dayLabel = document.createElement("label");
+        dayLabel.textContent = "День недели";
+        const daySelect = document.createElement("select");
+        daySelect.dataset.field = "day";
+        daySelect.setAttribute("aria-label", `День недели, урок ${index + 1}`);
+        schoolSchedule.DAYS.forEach((day, dayIndex) => {
+          const option = document.createElement("option");
+          option.value = String(dayIndex);
+          option.textContent = day;
+          daySelect.append(option);
+        });
+        daySelect.value = String(entry.day ?? 0);
+        dayLabel.append(daySelect);
+
+        const numberLabel = document.createElement("label");
+        numberLabel.textContent = "№ урока";
+        const numberInput = document.createElement("input");
+        numberInput.type = "number";
+        numberInput.min = "1";
+        numberInput.max = "20";
+        numberInput.step = "1";
+        numberInput.required = true;
+        numberInput.value = String(entry.lessonNumber ?? 1);
+        numberInput.dataset.field = "lessonNumber";
+        numberInput.setAttribute("aria-label", `Номер урока, строка ${index + 1}`);
+        numberLabel.append(numberInput);
+
+        const timeLabel = document.createElement("label");
+        timeLabel.textContent = "Начало";
+        const timeInput = document.createElement("input");
+        timeInput.type = "time";
+        timeInput.value = entry.startTime || "";
+        timeInput.dataset.field = "startTime";
+        timeInput.setAttribute("aria-label", `Время начала, строка ${index + 1}`);
+        timeLabel.append(timeInput);
+
+        const subjectLabel = document.createElement("label");
+        subjectLabel.textContent = "Предмет";
+        const subjectInput = document.createElement("input");
+        subjectInput.type = "text";
+        subjectInput.maxLength = 80;
+        subjectInput.required = true;
+        subjectInput.value = entry.subject || "";
+        subjectInput.setAttribute("list", "scheduleSubjectSuggestions");
+        subjectInput.dataset.field = "subject";
+        subjectInput.setAttribute("aria-label", `Предмет, строка ${index + 1}`);
+        subjectLabel.append(subjectInput);
+
+        const removeButton = document.createElement("button");
+        removeButton.className = "secondary-button";
+        removeButton.type = "button";
+        removeButton.textContent = "Убрать";
+        removeButton.setAttribute("aria-label", `Убрать урок ${index + 1}`);
+        removeButton.addEventListener("click", () => {
+          row.remove();
+          setScheduleStatus("");
+        });
+        row.append(dayLabel, numberLabel, timeLabel, subjectLabel, removeButton);
+        scheduleEntriesContainer.append(row);
+      });
+      if (!entries.length) {
+        const empty = document.createElement("p");
+        empty.className = "hint";
+        empty.textContent = "Пока нет уроков. Нажми «Добавить урок» или импортируй расписание с фото.";
+        scheduleEntriesContainer.append(empty);
+      }
+    }
+
+    function addScheduleRow(entry = {}) {
+      const currentRows = readScheduleEditorRows();
+      const day = Number.isInteger(entry.day) ? entry.day : 0;
+      const nextLessonNumber = currentRows
+        .filter((row) => row.day === day)
+        .reduce((maximum, row) => Math.max(maximum, row.lessonNumber || 0), 0) + 1;
+      renderScheduleRows([...currentRows, {
+        day,
+        lessonNumber: entry.lessonNumber || nextLessonNumber,
+        startTime: entry.startTime || "",
+        subject: entry.subject || ""
+      }]);
+      setScheduleStatus("");
+    }
+
+    addScheduleLessonButton.addEventListener("click", () => addScheduleRow());
+
+    schedulePhotoButton.addEventListener("click", () => schedulePhoto.click());
+    schedulePhoto.addEventListener("change", async () => {
+      const image = schedulePhoto.files[0];
+      schedulePhoto.value = "";
+      if (!image) return;
+      if (!["image/jpeg", "image/png", "image/webp"].includes(image.type)) {
+        setScheduleStatus("Выбери фото в формате JPG, PNG или WebP.", true);
+        return;
+      }
+      if (image.size > 10 * 1024 * 1024) {
+        setScheduleStatus("Размер фото не должен превышать 10 МБ.", true);
+        return;
+      }
+
+      const requestUserId = currentUserId;
+      const requestGeneration = authGeneration;
+      setScheduleControlsDisabled(true);
+      setScheduleStatus("Распознаю расписание в браузере. Это может занять несколько секунд.");
+      try {
+        await loadTesseract();
+        if (currentUserId !== requestUserId || authGeneration !== requestGeneration) return;
+        const { data } = await window.Tesseract.recognize(image, "rus+eng");
+        if (currentUserId !== requestUserId || authGeneration !== requestGeneration) return;
+        const importedEntries = schoolSchedule.parseScheduleOcr(data.text);
+        if (!importedEntries.length) {
+          setScheduleStatus("Не удалось распознать дни и уроки. Введи их вручную или попробуй более чёткое фото.", true);
+          return;
+        }
+        renderScheduleRows(importedEntries);
+        setScheduleStatus(
+          `Распознано ${importedEntries.length} уроков. Проверь и исправь все строки — расписание сохранится только после твоего нажатия кнопки.`
+        );
+      } catch (error) {
+        if (currentUserId === requestUserId && authGeneration === requestGeneration) {
+          setScheduleStatus(`Не удалось распознать фото: ${error.message}`, true);
+        }
+      } finally {
+        if (currentUserId === requestUserId && authGeneration === requestGeneration) {
+          setScheduleControlsDisabled(false);
+        }
+      }
+    });
+
+    saveScheduleButton.addEventListener("click", async () => {
+      if (!currentUserId || !supabaseClient) {
+        setScheduleStatus("Войди в аккаунт, чтобы сохранить расписание.", true);
+        return;
+      }
+      let updatedEntries;
+      try {
+        updatedEntries = schoolSchedule.normalizeScheduleEntries(readScheduleEditorRows());
+      } catch (error) {
+        setScheduleStatus(error.message, true);
+        return;
+      }
+
+      const userId = currentUserId;
+      const requestGeneration = authGeneration;
+      setScheduleControlsDisabled(true);
+      setScheduleStatus("Сохраняю расписание…");
+      try {
+        const { error } = await supabaseClient.auth.updateUser({
+          data: { school_schedule: updatedEntries }
+        });
+        if (error) throw error;
+        if (currentUserId !== userId || authGeneration !== requestGeneration) return;
+        scheduleEntries = updatedEntries;
+        renderScheduleRows(scheduleEntries);
+        setScheduleStatus(
+          scheduleEntries.length
+            ? "Расписание сохранено в аккаунте и будет повторяться каждую неделю."
+            : "Расписание очищено.",
+          false,
+          true
+        );
+      } catch (error) {
+        if (currentUserId === userId && authGeneration === requestGeneration) {
+          setScheduleStatus(`Не удалось сохранить расписание: ${error.message}`, true);
+        }
+      } finally {
+        if (currentUserId === userId && authGeneration === requestGeneration) {
+          setScheduleControlsDisabled(false);
+        }
+      }
+    });
 
     async function saveQuarterlyHistoryRecord(record, duplicateIds, userId) {
       const values = {
@@ -2072,10 +2320,18 @@
       gradeHistoryLoadGeneration++;
       const signedIn = Boolean(userId);
       schoolSubjects = normalizeSchoolSubjects(user?.user_metadata?.school_subjects || []);
+      let scheduleLoadWarning = "";
+      try {
+        scheduleEntries = schoolSchedule.normalizeScheduleEntries(user?.user_metadata?.school_schedule || []);
+      } catch (error) {
+        scheduleEntries = [];
+        scheduleLoadWarning = `Не удалось прочитать сохранённое расписание: ${error.message}.`;
+      }
       authPanel.hidden = signedIn;
       studyPanel.hidden = !signedIn;
       accountMenuButton.hidden = !signedIn;
       openGradeHistoryButton.hidden = !signedIn;
+      openSchedulePageButton.hidden = !signedIn;
       setAccountDrawerView("account");
       setAccountDrawerOpen(false);
       clearStudyAttachment();
@@ -2096,9 +2352,18 @@
       providerSettings.hidden = true;
       primaryProviderSelect.disabled = false;
       setProviderSettingsStatus("");
+      setScheduleControlsDisabled(false);
       conversations = [];
       gradeHistoryRecords = [];
-      if (!signedIn) schoolSubjects = [];
+      if (!signedIn) {
+        schoolSubjects = [];
+        scheduleEntries = [];
+        if (document.querySelector("#weeklySchedulePage").hidden === false) showPage("studyPage");
+      }
+      renderScheduleRows(scheduleEntries);
+      setScheduleStatus(scheduleLoadWarning || (scheduleEntries.length
+        ? "Расписание загружено из аккаунта."
+        : "Добавь уроки по будням или импортируй расписание с фото."));
       gradeHistoryList.replaceChildren();
       setGradeHistoryStatus("");
       conversationList.replaceChildren();
