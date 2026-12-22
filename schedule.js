@@ -6,37 +6,97 @@
     root.schoolSchedule = schedule;
   }
 })(globalThis, function () {
-  const DAYS = Object.freeze(["Понедельник", "Вторник", "Среда", "Четверг", "Пятница"]);
+  const DAYS = Object.freeze(["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"]);
+  const CLASS_HOUR_SUBJECT = "Классный час";
+  const CLASS_HOUR_DURATION_MINUTES = Object.freeze({ winter: 30, summer: 35 });
   const DAY_ALIASES = [
     ["понедельник", "понед", "пн"],
     ["вторник", "втор", "вт"],
     ["среда", "среду", "сред", "ср"],
     ["четверг", "четвер", "чт"],
-    ["пятница", "пятницу", "пят", "пт"]
+    ["пятница", "пятницу", "пят", "пт"],
+    ["суббота", "субботу", "суббот", "сб"]
   ];
+  const LESSON_DURATION_MINUTES = Object.freeze({ winter: 35, summer: 40 });
+  const BREAK_DURATION_MINUTES = 5;
+  const SHIFT_START_MINUTES = Object.freeze({
+    winter: Object.freeze({ 1: 8 * 60, 2: 13 * 60 }),
+    summer: Object.freeze({ 1: 8 * 60, 2: 13 * 60 + 15 })
+  });
 
-  function normalizeScheduleEntries(entries) {
+  function normalizeScheduleSettings(settings = {}) {
+    const season = settings?.season ?? "winter";
+    const shift = Number(settings?.shift ?? 1);
+    if (season !== "winter" && season !== "summer") {
+      throw new TypeError("Выбери зимнее или летнее расписание.");
+    }
+    if (shift !== 1 && shift !== 2) {
+      throw new TypeError("Номер смены должен быть 1 или 2.");
+    }
+    return { season, shift };
+  }
+
+  function getLessonTime(lessonNumber, settings = {}, lessonTypes = {}) {
+    const normalizedSettings = normalizeScheduleSettings(settings);
+    if (!Number.isInteger(lessonNumber) || lessonNumber < 1 || lessonNumber > 20) {
+      throw new TypeError("Номер урока должен быть от 1 до 20.");
+    }
+    if (!lessonTypes || typeof lessonTypes !== "object" || Array.isArray(lessonTypes)) {
+      throw new TypeError("Укажи типы уроков для расчёта расписания.");
+    }
+    Object.entries(lessonTypes).forEach(([number, type]) => {
+      if (!/^(?:[1-9]|1\d|20)$/.test(number) || (type !== "lesson" && type !== "class_hour")) {
+        throw new TypeError("Указан неверный тип урока.");
+      }
+    });
+
+    const durationFor = (number) => lessonTypes[number] === "class_hour"
+      ? CLASS_HOUR_DURATION_MINUTES[normalizedSettings.season]
+      : LESSON_DURATION_MINUTES[normalizedSettings.season];
+    let startMinutes = SHIFT_START_MINUTES[normalizedSettings.season][normalizedSettings.shift];
+    for (let number = 1; number < lessonNumber; number++) {
+      startMinutes += durationFor(number) + BREAK_DURATION_MINUTES;
+    }
+    const duration = durationFor(lessonNumber);
+    const endMinutes = startMinutes + duration;
+    if (endMinutes >= 24 * 60) return { startTime: "", endTime: "" };
+    const formatTime = (minutes) =>
+      `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    return { startTime: formatTime(startMinutes), endTime: formatTime(endMinutes) };
+  }
+
+  function normalizeScheduleEntries(entries, allowedSubjects) {
     if (!Array.isArray(entries) || entries.length > 60) {
       throw new TypeError("В расписании должно быть не больше 60 уроков.");
     }
 
     const occupiedLessons = new Set();
+    const allowedSubjectNames = Array.isArray(allowedSubjects)
+      ? new Set(allowedSubjects.map((subject) => String(subject).trim().toLocaleLowerCase("ru")))
+      : null;
     const normalized = entries.map((entry) => {
       const day = Number(entry?.day);
       const lessonNumber = Number(entry?.lessonNumber);
-      const subject = typeof entry?.subject === "string"
+      const rawSubject = typeof entry?.subject === "string"
         ? entry.subject.trim().replace(/\s+/g, " ")
         : "";
+      const subject = rawSubject.toLocaleLowerCase("ru") === CLASS_HOUR_SUBJECT.toLocaleLowerCase("ru")
+        ? CLASS_HOUR_SUBJECT
+        : rawSubject;
       const startTime = typeof entry?.startTime === "string" ? entry.startTime.trim() : "";
 
       if (!Number.isInteger(day) || day < 0 || day >= DAYS.length) {
-        throw new TypeError("Расписание можно составить только на будние дни.");
+        throw new TypeError("Расписание можно составить с понедельника по субботу.");
       }
       if (!Number.isInteger(lessonNumber) || lessonNumber < 1 || lessonNumber > 20) {
         throw new TypeError("Номер урока должен быть от 1 до 20.");
       }
       if (!subject || subject.length > 80) {
         throw new TypeError("Укажи название предмета длиной до 80 символов.");
+      }
+      if (subject !== CLASS_HOUR_SUBJECT && allowedSubjectNames &&
+        !allowedSubjectNames.has(subject.toLocaleLowerCase("ru"))) {
+        throw new TypeError("Выбери предмет из своего списка.");
       }
       if (startTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) {
         throw new TypeError("Время начала должно быть в формате ЧЧ:ММ.");
@@ -64,7 +124,7 @@
     text.replace(/\r\n?/g, "\n").split("\n").forEach((rawLine) => {
       const line = rawLine.trim();
       if (!line) return;
-      if (/^(?:суббота|сб|воскресенье|вс)(?:\s|:|$)/iu.test(line)) {
+      if (/^(?:воскресенье|вс)(?:\s|:|$)/iu.test(line)) {
         currentDay = null;
         return;
       }
@@ -117,5 +177,15 @@
     return normalizeScheduleEntries(uniqueEntries);
   }
 
-  return Object.freeze({ DAYS, normalizeScheduleEntries, parseScheduleOcr });
+  return Object.freeze({
+    DAYS,
+    CLASS_HOUR_SUBJECT,
+    CLASS_HOUR_DURATION_MINUTES,
+    BREAK_DURATION_MINUTES,
+    LESSON_DURATION_MINUTES,
+    getLessonTime,
+    normalizeScheduleEntries,
+    normalizeScheduleSettings,
+    parseScheduleOcr
+  });
 });
