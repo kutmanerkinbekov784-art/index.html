@@ -17,7 +17,7 @@
     ["пятница", "пятницу", "пят", "пт"],
     ["суббота", "субботу", "суббот", "сб"]
   ];
-  const LESSON_DURATION_MINUTES = Object.freeze({ winter: 35, summer: 40 });
+  const LESSON_DURATION_MINUTES = Object.freeze({ winter: 40, summer: 45 });
   const BREAK_DURATION_MINUTES = 5;
   const SHIFT_START_MINUTES = Object.freeze({
     winter: Object.freeze({ 1: 8 * 60, 2: 13 * 60 }),
@@ -65,12 +65,13 @@
     return { startTime: formatTime(startMinutes), endTime: formatTime(endMinutes) };
   }
 
-  function normalizeScheduleEntries(entries, allowedSubjects) {
+  function normalizeScheduleEntries(entries, allowedSubjects, { allowMultipleClassHours = false } = {}) {
     if (!Array.isArray(entries) || entries.length > 60) {
       throw new TypeError("В расписании должно быть не больше 60 уроков.");
     }
 
     const occupiedLessons = new Set();
+    let classHourCount = 0;
     const allowedSubjectNames = Array.isArray(allowedSubjects)
       ? new Set(allowedSubjects.map((subject) => String(subject).trim().toLocaleLowerCase("ru")))
       : null;
@@ -97,6 +98,12 @@
       if (subject !== CLASS_HOUR_SUBJECT && allowedSubjectNames &&
         !allowedSubjectNames.has(subject.toLocaleLowerCase("ru"))) {
         throw new TypeError("Выбери предмет из своего списка.");
+      }
+      if (subject === CLASS_HOUR_SUBJECT) {
+        classHourCount++;
+        if (classHourCount > 1 && !allowMultipleClassHours) {
+          throw new TypeError("В расписании можно указать только один классный час в неделю.");
+        }
       }
       if (startTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startTime)) {
         throw new TypeError("Время начала должно быть в формате ЧЧ:ММ.");

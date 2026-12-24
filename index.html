@@ -527,8 +527,8 @@
         <div class="schedule-settings">
           <label for="scheduleSeason">Сезон
             <select id="scheduleSeason">
-              <option value="winter">Зимнее — урок 35 минут</option>
-              <option value="summer">Летнее — урок 40 минут</option>
+              <option value="winter">Зимнее — урок 40 минут</option>
+              <option value="summer">Летнее — урок 45 минут</option>
             </select>
           </label>
           <label for="scheduleShift">Смена
@@ -538,7 +538,7 @@
             </select>
           </label>
         </div>
-        <p id="scheduleTimingHint" class="hint">Урок: 35 минут зимой и 40 летом; классный час: 30 зимой и 35 летом. Между занятиями — 5 минут. 1-я смена начинается в 08:00; 2-я — в 13:00 зимой и в 13:15 летом.</p>
+        <p id="scheduleTimingHint" class="hint">Обычный урок: 40 минут зимой и 45 летом; классный час (один раз в неделю): 30 минут зимой и 35 летом. Между занятиями — 5 минут. 1-я смена начинается в 08:00; 2-я — в 13:00 зимой и в 13:15 летом.</p>
         <div class="schedule-actions">
           <button id="addScheduleLesson" class="secondary-button" type="button">Добавить урок</button>
           <input id="schedulePhoto" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Выбрать или сфотографировать расписание" hidden>
@@ -2508,7 +2508,17 @@
       schoolSubjects = normalizeSchoolSubjects(user?.user_metadata?.school_subjects || []);
       let scheduleLoadWarning = "";
       try {
-        scheduleEntries = schoolSchedule.normalizeScheduleEntries(user?.user_metadata?.school_schedule || []);
+        scheduleEntries = schoolSchedule.normalizeScheduleEntries(
+          user?.user_metadata?.school_schedule || [],
+          undefined,
+          { allowMultipleClassHours: true }
+        );
+        if (scheduleEntries.filter((entry) =>
+          entry.subject === schoolSchedule.CLASS_HOUR_SUBJECT
+        ).length > 1) {
+          scheduleLoadWarning =
+            "В сохранённом расписании несколько классных часов. Все уроки сохранены: убери лишние строки кнопкой «Убрать», чтобы сохранить исправленное расписание.";
+        }
       } catch (error) {
         scheduleEntries = [];
         scheduleLoadWarning = `Не удалось прочитать сохранённое расписание: ${error.message}.`;
